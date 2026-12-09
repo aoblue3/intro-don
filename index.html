@@ -4043,7 +4043,10 @@ window.onYouTubeIframeAPIReady = () => {
             },
             [`admin/playLog/${nextRound}`]: null,
             [`admin/roundState/${nextRound}`]: null,
-            [`admin/userRoundState/${nextRound}`]: null
+            [`admin/userRoundState/${nextRound}`]: null,
+            // ★追加：同じ問題番号に前の回（前回の大会など）の投票が残っていると、アンサーチェックの票数に混ざるので消す
+            [`game/choice_votes/${nextRound}`]: null,
+            [`game/choice_votes_public/${nextRound}`]: null
         };
         if (quizInfo.round !== undefined) await restoreHiddenChats(quizInfo.round || 0, answerUpdates);
         await update(ref(db), answerUpdates);
@@ -4138,7 +4141,9 @@ window.loadRandomFromReserve = loadRandomFromReserve; // 👈 この1行を足�
                 'game/reacast': null, 'game/reacast_settings': null,
                 'admin/userRoundState': null, 'admin/judged': null, 'admin/hiddenChats': null,
                 // ★追加：最後の合図（正解発表など）も消す。残っていると、開き直した時に前の答えが出てしまう
-                'game/signal': null
+                'game/signal': null,
+                // ★追加：選択肢の投票も消す（残っていると、次の大会の同じ問題番号の票数に混ざる）
+                'game/choice_votes': null, 'game/choice_votes_public': null
             });
 
             const settingsSnap = await get(ref(db, 'game/settings'));
