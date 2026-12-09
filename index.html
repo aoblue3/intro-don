@@ -4979,17 +4979,36 @@ async function renderRanking() {
             // ★追加：前のラウンドの答え表示等で画面が見えたままになっていることがあるため、確実に隠す
             const cover = document.getElementById('video-cover');
             if (cover) cover.style.display = 'flex';
-            player.loadVideoById({ videoId: FINAL_RESULTS_BGM_VIDEO_ID, startSeconds: 0 });
-            // ★修正：固定の音量50をやめ、参加者自身の音量スライダー・ミュート状態に従う
-            if (isMuted) {
-                if (player.mute) player.mute();
-                if (player.setVolume) player.setVolume(0);
-            } else {
-                if (player.unMute) player.unMute();
-                const slider = document.getElementById('volume-slider');
-                const vol = slider ? Number(slider.value) : 50;
-                if (player.setVolume) player.setVolume(Math.min(100, Math.max(0, isNaN(vol) ? 50 : vol)));
-            }
+            // ★修正：普通の曲と同じ流し方にする（いきなり読み込んで流さず、用意→音を消して一瞬流す→頭に戻す→再生）
+            player.cueVideoById({ videoId: FINAL_RESULTS_BGM_VIDEO_ID, startSeconds: 0 });
+            const applyBgmVolume = () => {
+                // ★修正：固定の音量50をやめ、参加者自身の音量スライダー・ミュート状態に従う
+                if (isMuted) {
+                    if (player.mute) player.mute();
+                    if (player.setVolume) player.setVolume(0);
+                } else {
+                    if (player.unMute) player.unMute();
+                    const slider = document.getElementById('volume-slider');
+                    const vol = slider ? Number(slider.value) : 50;
+                    if (player.setVolume) player.setVolume(Math.min(100, Math.max(0, isNaN(vol) ? 50 : vol)));
+                }
+            };
+            setTimeout(() => {
+                try {
+                    if (!isFinalResultsBgmPlaying) return; // その間にBGMが止められていたら何もしない
+                    player.mute();
+                    player.playVideo();
+                    setTimeout(() => {
+                        try {
+                            if (!isFinalResultsBgmPlaying) return;
+                            player.pauseVideo();
+                            player.seekTo(0, true);
+                            applyBgmVolume();
+                            player.playVideo();
+                        } catch (e) { console.error('最終結果BGM再生エラー:', e); }
+                    }, 400);
+                } catch (e) { console.error('最終結果BGM再生エラー:', e); }
+            }, 300); // cueVideoById直後はまだ準備が整っていないことがあるため少し待つ（普通の曲と同じ）
         } catch (e) {
             console.error('最終結果BGM再生エラー:', e);
         }
