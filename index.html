@@ -1753,8 +1753,10 @@ window.onYouTubeIframeAPIReady = () => {
         });
 
         onValue(ref(db, 'game/signal'), (snap) => {
-            const sig = snap.val(); 
-            if(!sig || !player) return;
+            const sig = snap.val();
+            // ★追加：全リセットで合図が消えたら、出ていた答えの表示も消す
+            if (!sig) { document.getElementById('result-notice').style.display = "none"; return; }
+            if(!player) return;
 
             if(sig.type === 'countdown') {
                 const container = document.getElementById('countdown-container');
@@ -4134,7 +4136,9 @@ window.loadRandomFromReserve = loadRandomFromReserve; // 👈 この1行を足�
                 'game/answers': null, 'game/results': null,
                 'admin/answers': null, 'admin/playLog': null, 'admin/roundState': null,
                 'game/reacast': null, 'game/reacast_settings': null,
-                'admin/userRoundState': null, 'admin/judged': null, 'admin/hiddenChats': null
+                'admin/userRoundState': null, 'admin/judged': null, 'admin/hiddenChats': null,
+                // ★追加：最後の合図（正解発表など）も消す。残っていると、開き直した時に前の答えが出てしまう
+                'game/signal': null
             });
 
             const settingsSnap = await get(ref(db, 'game/settings'));
