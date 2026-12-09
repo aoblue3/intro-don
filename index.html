@@ -1159,8 +1159,8 @@
             </div>
             <span id="voice-mic-status" style="font-size:11px; color:#0f0; margin: 0 5px; display:none;">🎙️主催者接続中</span>
             <button id="voice-enable-btn" style="display:none; background:var(--gold); color:#000; border:none; border-radius:15px; padding:6px 12px; cursor:pointer; font-weight:bold; margin: 0 5px;">🔊 音声を有効にする</button>
-            <span id="voice-mute-btn" style="cursor:pointer; display:none; margin: 0 5px;" title="主催者音声のミュート切替">🔊</span>
-            <input type="range" id="voice-volume-slider" min="0" max="500" value="50" style="display:none; width:70px; vertical-align:middle;" title="主催者音声の音量">
+            <span id="voice-mute-btn" style="cursor:pointer; display:none; margin: 0 5px; white-space:nowrap;" title="主催者音声のミュート切替">🎙️</span>
+            <input type="range" id="voice-volume-slider" min="0" max="500" value="50" style="display:none; width:70px; vertical-align:middle; accent-color:var(--gold);" title="主催者音声の音量">
             <span id="voice-volume-val" style="font-size:11px; min-width:32px; display:none;">50%</span>
             <audio id="host-voice-audio" autoplay playsinline></audio>
         </div>
@@ -1455,6 +1455,29 @@ window.onYouTubeIframeAPIReady = () => {
         }
     };
 
+    // ★追加：見るだけ動画（予約リストの行頭が \ ¥ / のもの）の再生中は、回答欄とパスを使えなくする
+    function lockAnswersForWatchVideo() {
+        const answerInput = document.getElementById('answer-input');
+        const sendBtn = document.getElementById('btn-send-answer');
+        const passBtn = document.getElementById('btn-pass') || document.getElementById('pass-btn');
+        if (answerInput) { answerInput.disabled = true; answerInput.placeholder = "（動画の再生中は回答できません）"; }
+        if (sendBtn) sendBtn.disabled = true;
+        if (passBtn) { passBtn.disabled = true; passBtn.style.opacity = "0.5"; }
+    }
+    // ★追加：見るだけ動画は、終わったら最後の画面のまま止める（YouTubeのおすすめ動画一覧を出さないよう、終わる直前で一時停止）
+    function stopWatchVideoEndGuard() {
+        if (window.watchVideoEndTimer) { clearInterval(window.watchVideoEndTimer); window.watchVideoEndTimer = null; }
+    }
+    function startWatchVideoEndGuard() {
+        stopWatchVideoEndGuard();
+        window.watchVideoEndTimer = setInterval(() => {
+            try {
+                const d = player.getDuration(), t = player.getCurrentTime();
+                if (d > 0 && t >= d - 0.5) { player.pauseVideo(); stopWatchVideoEndGuard(); }
+            } catch (e) {}
+        }, 200);
+    }
+
     function listenToSignals() {
         if (window.__signals_initialized) return;
         window.__signals_initialized = true;
@@ -1630,6 +1653,8 @@ window.onYouTubeIframeAPIReady = () => {
     }
 }
             // --- 選択肢モードのUI制御ここまで ---
+            // ★追加：見るだけ動画の間は回答できないようにする（途中で開き直した人も同じ）
+            if (data.watchOnly) lockAnswersForWatchVideo();
             
             const slider = document.getElementById('volume-slider');
             updateVolumeUI(slider.value);
@@ -1639,6 +1664,8 @@ window.onYouTubeIframeAPIReady = () => {
                 lastVideoId = data.videoId;
             } else if(data.videoId && data.videoId !== lastVideoId) {
                 lastVideoId = data.videoId;
+                stopWatchVideoEndGuard(); // ★追加：見るだけ動画の「最後で止める」見張りは、次の動画では使わない
+                if (!data.watchOnly) window.finalResultsPausedByWatch = null; // ★追加：普通の曲に進んだら、隠していた結果発表には戻さない
                 // ★追加：新しい曲が読み込まれた＝最終結果BGMは上書きされるので、次回また再生できるようフラグを戻す
                 if (typeof isFinalResultsBgmPlaying !== 'undefined') isFinalResultsBgmPlaying = false;
                 if (player && player.cueVideoById) {
@@ -1903,11 +1930,26 @@ window.onYouTubeIframeAPIReady = () => {
                 if(sig.value) { renderRanking(); panel.style.display = "block"; } else { panel.style.display = "none"; }
             } else if(sig.type === 'show_final_results') {
                 const panel = document.getElementById('final-results');
-                if (sig.value) {
+                const pausedByWatch = window.finalResultsPausedByWatch;
+                if (sig.value && pausedByWatch && panel) {
+                    // ★追加：見るだけ動画で隠していた結果発表を、発表し直さずにそのままの状態で戻す（BGMも流し直す）
+                    window.finalResultsPausedByWatch = null;
+                    stopWatchVideoEndGuard();
+                    panel.style.display = "block";
+                    if (pausedByWatch.glow) panel.classList.add('champion-glow-active');
+                    const proceedEl = document.getElementById('final-proceed-container');
+                    if (proceedEl) proceedEl.style.display = pausedByWatch.proceed;
+                    const advanceEl = document.getElementById('final-advance-container');
+                    if (advanceEl) advanceEl.style.display = pausedByWatch.advance;
+                    document.getElementById('video-cover').style.display = "flex";
+                    if (typeof startFinalResultsBgm === 'function') startFinalResultsBgm();
+                } else if (sig.value) {
+                    window.finalResultsPausedByWatch = null;
                     if (typeof renderFinalResults === 'function') renderFinalResults();
                     // ★追加：最終結果発表を開いたらBGMを流す（画面はvideo-coverで隠れたまま）
                     if (typeof startFinalResultsBgm === 'function') startFinalResultsBgm();
                 } else {
+                    window.finalResultsPausedByWatch = null;
                     if (panel) { panel.style.display = "none"; panel.classList.remove('champion-glow-active'); }
                     const titlesList = document.getElementById('final-titles-list');
                     if (titlesList) titlesList.innerHTML = "";
@@ -1930,6 +1972,42 @@ window.onYouTubeIframeAPIReady = () => {
                 document.getElementById('video-cover').style.display = sig.value ? "none" : "flex";
                 if (playerEl) playerEl.style.opacity = sig.value ? "1" : "0";
                 if (quizInfo.isQuizMode) document.getElementById('quiz-question-display').style.display = "block";
+            } else if(sig.type === 'watch_video') {
+                // ★追加：見るだけ動画。ラウンド・点数に関係なく、結果発表などを閉じて全員に動画をそのまま見せる
+                const panel = document.getElementById('final-results');
+                if (panel) {
+                    // ★追加：結果発表が出ていたら、中身を残したまま隠す（もう一度「最終結果発表」を押すとこの画面に戻れる）
+                    if (panel.style.display === 'block') {
+                        const shownOf = (id) => { const el = document.getElementById(id); return el ? el.style.display : ""; };
+                        window.finalResultsPausedByWatch = {
+                            glow: panel.classList.contains('champion-glow-active'),
+                            proceed: shownOf('final-proceed-container'), advance: shownOf('final-advance-container')
+                        };
+                    }
+                    panel.style.display = "none"; panel.classList.remove('champion-glow-active');
+                }
+                ['final-proceed-container', 'final-advance-container', 'fastest-ranking', 'quiz-question-display', 'quiz-timer-display',
+                 'quiz-start-overlay', 'quiz-title-mask', 'mosaic-overlay', 'countdown-container', 'play-sec-preview', 'choice-container'
+                ].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = "none"; });
+                if (window.quizTimer) clearTimeout(window.quizTimer);
+                if (window.quizCountdownInterval) clearInterval(window.quizCountdownInterval);
+                if (window.titleMaskTimer) clearTimeout(window.titleMaskTimer);
+                document.getElementById('video-cover').style.display = "none";
+                const playerEl = document.getElementById('player');
+                if (playerEl) playerEl.style.opacity = "1";
+                lockAnswersForWatchVideo();
+                // 動画の読み込み直後の下準備（一瞬だけ再生して止める処理）が終わってから再生する
+                const sigTime = sig.time || Date.now();
+                setTimeout(() => {
+                    try {
+                        updateVolumeUI(document.getElementById('volume-slider').value);
+                        // 途中から開いた人は、みんなと同じ場所から見られるよう、経過した分だけ先から再生する
+                        const elapsed = Math.max(0, (Date.now() - sigTime) / 1000);
+                        player.seekTo((Number(quizInfo.startTimeOffset) || 0) + (elapsed > 3 ? elapsed : 0), true);
+                        player.playVideo();
+                        startWatchVideoEndGuard();
+                    } catch (e) { console.error('見るだけ動画の再生エラー:', e); }
+                }, 900);
             } else if(sig.type === 'seek') {
                 if (player && player.seekTo && !isAdmin) {
                     player.seekTo(sig.value, true);
@@ -3845,6 +3923,9 @@ window.onYouTubeIframeAPIReady = () => {
             area.value = lines.join('\n');
         }
         // ---------------------------------------------------------------------------------
+        // ★追加：行の先頭が \ ¥ / （全角も可）なら「見るだけ動画」。ラウンドも点数も増やさず、動画を流すだけ
+        const watchMark = currentLine.match(/^[\\¥＼￥\/／]+\s*/);
+        if (watchMark) return playWatchOnlyVideo(currentLine.slice(watchMark[0].length));
         const parts = currentLine.split('*');
         const urlStr = parts[0]; let vid = ""; let startTime = 0;
         const idMatch = urlStr.match(/(?:v=|v\/|embed\/|shorts\/|youtu\.be\/|\/be\/|watch\?v=|&v=|^)([a-zA-Z0-9_-]{11})/);
@@ -3998,6 +4079,31 @@ window.onYouTubeIframeAPIReady = () => {
                 } catch(e) { console.error(e); }
             }
         }
+    };
+
+    // ★追加：見るだけ動画を流す（結果発表後の番宣など）。ラウンド番号・点数・履歴・称号には一切触らない
+    // 書き方は普通の行と同じ（URL の後ろの *音量 も使える）。曲名などを書いても使わない
+    const playWatchOnlyVideo = async (line) => {
+        const parts = line.split('*');
+        const urlStr = parts[0]; let vid = ""; let startTime = 0;
+        const idMatch = urlStr.match(/(?:v=|v\/|embed\/|shorts\/|youtu\.be\/|\/be\/|watch\?v=|&v=|^)([a-zA-Z0-9_-]{11})/);
+        if (idMatch) vid = idMatch[1];
+        const timeMatch = urlStr.match(/[?&](?:t|start)=(\d+)/);
+        if (timeMatch) startTime = parseInt(timeMatch[1], 10);
+        if(!vid || vid.length !== 11) return uiAlert("有効なURL/IDではありません");
+        let volumeRatio = 1.0; const lastPart = parts[parts.length - 1];
+        if (parts.length > 1 && !isNaN(lastPart) && (lastPart.includes('.') || !isNaN(parseFloat(lastPart)))) volumeRatio = parseFloat(lastPart);
+        // ラウンド番号・締め切り・BANなど今の設定はそのまま残し、動画に関わる所だけ差し替える
+        const cur = (await get(ref(db, 'game/settings'))).val() || {};
+        await set(ref(db, 'game/settings'), {
+            ...cur,
+            videoId: vid, startTimeOffset: startTime, volumeRatio: volumeRatio,
+            isQuizMode: false, isMosaicMode: false, isChoiceMode: false, choices: [], questionText: "",
+            pendingChanceEffectId: null,
+            watchOnly: true
+        });
+        // 全員の画面で動画の読み込みが始まってから再生の合図を送る
+        setTimeout(() => sendSignal('watch_video', vid), 1500);
     };
 
     const loadRandomFromReserve = async () => {
@@ -6198,7 +6304,7 @@ document.getElementById('btn-send-answer').onclick = sendAnswer;
                     const muteBtnEl = document.getElementById('voice-mute-btn');
                     if (statusEl) statusEl.style.display = "inline";
                     // ★修正：ボタンのアイコンも現在のミュート状態に合わせて表示する
-                    if (muteBtnEl) { muteBtnEl.style.display = "inline"; muteBtnEl.innerText = isVoiceMuted ? "🔇" : "🔊"; }
+                    if (muteBtnEl) { muteBtnEl.style.display = "inline"; muteBtnEl.innerText = isVoiceMuted ? "🎙️✖" : "🎙️"; } // ★修正：動画の音量マークと区別するためマイクのマークに
                 };
 
                 pc.onicecandidate = (event) => {
@@ -6242,7 +6348,7 @@ document.getElementById('btn-send-answer').onclick = sendAnswer;
                 if (voiceGainNode) {
                     voiceGainNode.gain.value = isVoiceMuted ? 0 : (voiceVolumeSlider ? Number(voiceVolumeSlider.value) / 100 : 0.5);
                 }
-                voiceMuteBtn.innerText = isVoiceMuted ? "🔇" : "🔊";
+                voiceMuteBtn.innerText = isVoiceMuted ? "🎙️✖" : "🎙️"; // ★修正：動画の音量マークと区別するためマイクのマークに
             };
         }
         // ★追加：主催者音声の音量スライダー操作
