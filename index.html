@@ -4714,15 +4714,7 @@ async function renderRanking() {
             if (name) titles.push({ emoji: '🎭', label: 'エクストラハンター', name, detail: `エクストラワード正解 ${bestExtra[1]}回` });
         }
 
-        // パーフェクト賞：参加した全ラウンドで得点し続けた人（3問以上参加が条件）
-        const perfectCandidates = Object.entries(perUser)
-            .filter(([, d]) => d.allHit && d.rounds.length >= 3)
-            .sort((a, b) => b[1].rounds.length - a[1].rounds.length);
-        if (perfectCandidates.length > 0) {
-            const [uid, d] = perfectCandidates[0];
-            const name = nameOf(uid);
-            if (name) titles.push({ emoji: '🎯', label: 'パーフェクト賞', name, detail: `${d.rounds.length}問全問正解` });
-        }
+        // ★削除：パーフェクト賞は廃止（実質「得点した問題数が最多の人」になり、順位のネタバレになるため）
 
         // 皆勤賞：全ラウンドに参加した人（複数いる場合は得点が高い方）
         if (roundNums.length > 0) {
@@ -4732,7 +4724,7 @@ async function renderRanking() {
             if (kaikinCandidates.length > 0) {
                 const [uid] = kaikinCandidates[0];
                 const name = nameOf(uid);
-                if (name) titles.push({ emoji: '🌙', label: '皆勤賞', name, detail: `全${roundNums.length}問参加` });
+                if (name) titles.push({ emoji: '🌙', label: '皆勤賞', name, detail: `全${roundNums.length}問すべてで得点` });
             }
         }
 
