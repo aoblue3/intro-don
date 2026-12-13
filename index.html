@@ -1160,7 +1160,7 @@
             <span id="voice-mic-status" style="font-size:11px; color:#0f0; margin: 0 5px; display:none;">🎙️主催者接続中</span>
             <button id="voice-enable-btn" style="display:none; background:var(--gold); color:#000; border:none; border-radius:15px; padding:6px 12px; cursor:pointer; font-weight:bold; margin: 0 5px;">🔊 音声を有効にする</button>
             <span id="voice-mute-btn" style="cursor:pointer; display:none; margin: 0 5px; white-space:nowrap;" title="主催者音声のミュート切替">🎙️</span>
-            <input type="range" id="voice-volume-slider" min="0" max="500" value="50" style="display:none; width:70px; vertical-align:middle; accent-color:var(--gold);" title="主催者音声の音量">
+            <input type="range" id="voice-volume-slider" min="0" max="150" value="50" style="display:none; width:70px; vertical-align:middle; accent-color:var(--gold);" title="主催者音声の音量">
             <span id="voice-volume-val" style="font-size:11px; min-width:32px; display:none;">50%</span>
             <audio id="host-voice-audio" autoplay playsinline></audio>
         </div>
@@ -1455,13 +1455,14 @@ window.onYouTubeIframeAPIReady = () => {
         }
     };
 
-    // ★追加：見るだけ動画（予約リストの行頭が \ ¥ / のもの）の再生中は、回答欄とパスを使えなくする
+    // ★追加：見るだけ動画（予約リストの行頭が \ ¥ / のもの）の再生中は、パスだけ使えなくする
+    // ★修正：コメントは書けるようにする（主催者側で採点せず、チャットとしてそのまま流す）
     function lockAnswersForWatchVideo() {
         const answerInput = document.getElementById('answer-input');
         const sendBtn = document.getElementById('btn-send-answer');
         const passBtn = document.getElementById('btn-pass') || document.getElementById('pass-btn');
-        if (answerInput) { answerInput.disabled = true; answerInput.placeholder = "（動画の再生中は回答できません）"; }
-        if (sendBtn) sendBtn.disabled = true;
+        if (answerInput) { answerInput.disabled = false; answerInput.placeholder = "コメントを入力..."; }
+        if (sendBtn) sendBtn.disabled = false;
         if (passBtn) { passBtn.disabled = true; passBtn.style.opacity = "0.5"; }
     }
     // ★追加：見るだけ動画は、終わったら最後の画面のまま止める（YouTubeのおすすめ動画一覧を出さないよう、終わる直前で一時停止）
@@ -1528,7 +1529,10 @@ window.onYouTubeIframeAPIReady = () => {
             const data = snap.val();
             if(!data) return;
             // 強制退出コマンドのチェック（主催者以外）
-            if (!isAdmin && data.forceExit) {
+            // ★修正：入った時点で残っていた「全員退出」の印は無視し、入った後に押された時だけ退出させる
+            // （印は次の曲へ・全リセットまで残るため、後から入った人まで追い出されていた）
+            if (window.__forceExitAtJoin === undefined) window.__forceExitAtJoin = data.forceExit || null;
+            if (!isAdmin && data.forceExit && data.forceExit !== window.__forceExitAtJoin) {
                 // ★修正：alert()はOKを押すまで処理が止まってしまうため撤去し、即座にリダイレクトする
                 window.location.href = 'index.html'; // 退出先のURL
                 return;
@@ -1798,7 +1802,6 @@ window.onYouTubeIframeAPIReady = () => {
                 if (window.quizCountdownInterval) clearInterval(window.quizCountdownInterval);
                 if (window.titleMaskTimer) clearTimeout(window.titleMaskTimer);
 
-                player.unMute();
                 // ★修正：既にウォームアップ処理で正しい位置に巻き戻し済みの場合、不要な二重シークをスキップしてノイズ（動画が飛んだような音）を防ぐ
                 const targetPlayTime = quizInfo.startTimeOffset || 0;
                 let needsSeekOnPlay = true;
@@ -1808,12 +1811,15 @@ window.onYouTubeIframeAPIReady = () => {
                         if (Math.abs(currentPlayerTime - targetPlayTime) < 0.5) needsSeekOnPlay = false;
                     }
                 } catch (e) {}
-                player.playVideo(); 
+                // ★修正：先に頭へ戻してから音を出して再生する。以前は「音を出す→再生→頭へ戻す」の順だったため、
+                // 前回止めた位置（＝一つ前に流れた所の続き）の音が一瞬漏れることがあった
                 if (needsSeekOnPlay) player.seekTo(targetPlayTime, true); 
+                player.unMute();
+                player.playVideo(); 
                 const correction = 100; 
                 const duration = Math.max(0, (sig.value * 1000) - correction);
-                window.quizTimer = setTimeout(() => { 
-                    player.pauseVideo(); 
+                window.quizTimer = setTimeout(() => {
+                    player.pauseVideo();
                     document.getElementById('quiz-timer-display').style.display = "none";
                     document.getElementById('mosaic-overlay').style.display = "none";
                     if (window.quizCountdownInterval) clearInterval(window.quizCountdownInterval);
@@ -2294,25 +2300,29 @@ window.onYouTubeIframeAPIReady = () => {
             document.getElementById('player-count').innerText = `${onlineCount} ONLINE`;
         });
 
-        onValue(query(ref(db, 'game/chats'), limitToLast(1)), (snap) => {
-            if (!snap.exists()) return;
-            const data = snap.val();
-            const key = Object.keys(data)[0];
-            const m = data[key];
-            if (window.lastProcessedChatKey === key) return;
-            const now = Date.now();
-            if (m.time && (now - m.time < 3000)) { window.lastProcessedChatKey = key; showDanmaku(m); }
+        // ★修正：チャット・リアクションの受信。
+        // 以前は「自分のPCの時計で3秒以内のものだけ」出していたため、PCの時計が数秒ずれている人や、
+        // 採点に少し時間がかかった正解チャットが一切流れなかった。また同時に2つ届くと片方が飛ばされていた。
+        // → Firebaseのサーバー時刻との差を足して判定し、1件ずつ必ず受け取る（入った時点で残っていた古いものは出さない）
+        let feedClockOffset = 0;
+        onValue(ref(db, '.info/serverTimeOffset'), (snap) => { feedClockOffset = Number(snap.val()) || 0; });
+        const FEED_MAX_AGE_MS = 10000;
+        const isFreshFeedItem = (m) => m && m.time && (Date.now() + feedClockOffset - Number(m.time) < FEED_MAX_AGE_MS);
+        const seenChatKeys = new Set(), seenReactionKeys = new Set();
+        const markSeen = (set, key) => { set.add(key); if (set.size > 300) set.delete(set.values().next().value); };
+        onChildAdded(query(ref(db, 'game/chats'), limitToLast(1)), (snap) => {
+            const m = snap.val();
+            if (seenChatKeys.has(snap.key)) return;
+            markSeen(seenChatKeys, snap.key);
+            if (isFreshFeedItem(m)) showDanmaku(m);
         });
 
         // ★追加：リアクション絵文字の受信
-        onValue(query(ref(db, 'game/reactions'), limitToLast(1)), (snap) => {
-            if (!snap.exists()) return;
-            const data = snap.val();
-            const key = Object.keys(data)[0];
-            const m = data[key];
-            if (window.lastProcessedReactionKey === key) return;
-            const now = Date.now();
-            if (m.time && (now - m.time < 3000)) { window.lastProcessedReactionKey = key; showReactionBurst(m); }
+        onChildAdded(query(ref(db, 'game/reactions'), limitToLast(1)), (snap) => {
+            const m = snap.val();
+            if (seenReactionKeys.has(snap.key)) return;
+            markSeen(seenReactionKeys, snap.key);
+            if (isFreshFeedItem(m)) showReactionBurst(m);
         });
 
         // ★追加：ReaCastのリアクション（ニンフィア(BOT)が中継）を、ReaCastと同じ演出で出す。主催者はReaCast本体で見えているので出さない
@@ -2472,7 +2482,9 @@ window.onYouTubeIframeAPIReady = () => {
                 addedPoints = ctx.quizTimeUp ? 0 : (ctx.quizSeconds || 0);
             } else {
                 // ※旧コードの「1位確定後は最大15pt」は参加者側では常に無効だったため入れない
-                addedPoints = Math.max(0, titlePoints - result.user.roundPointsEarned);
+                // ★修正：アーティストで先にもらった点（チャンスタイムなら2倍済み）は、2倍する前の点に戻してから引く。
+                // 以前は2倍済みの点をそのまま引いていたため、チャンスタイムでアーティスト→曲名の順に答えると曲名の点が大きく減っていた
+                addedPoints = Math.max(0, titlePoints - result.user.roundPointsEarned / multiplier);
             }
             if (isExtra && addedPoints > 0) addedPoints += 3;
             if (addedPoints > 0 && multiplier > 1) addedPoints = addedPoints * multiplier;
@@ -2598,6 +2610,7 @@ window.onYouTubeIframeAPIReady = () => {
             shownSec: quizInfo.currentSeconds || 0,
             quizTimeUp: timer.timeUp,
             quizSeconds: timer.seconds,
+            watchOnly: !!quizInfo.watchOnly, // ★追加：見るだけ動画の間のコメント（主催者は採点せずチャットとして流す）
             time: serverTimestamp()
         }).catch(e => console.error('回答の送信エラー:', e));
     }
@@ -2795,7 +2808,9 @@ window.onYouTubeIframeAPIReady = () => {
         }
 
         const rs = judgeState.roundState[round] || {};
-        const revealed = typeof rs.revealedAt === 'number' && Number(a.time) >= rs.revealedAt;
+        // ★追加：見るだけ動画の間のコメントは、正解発表後と同じ扱い（点数なし・伏せ字なしのチャット）にする
+        const duringWatchVideo = a.watchOnly === true || !!(quizInfo && quizInfo.watchOnly);
+        const revealed = duringWatchVideo || (typeof rs.revealedAt === 'number' && Number(a.time) >= rs.revealedAt);
         const play = resolvePlayForAnswer(round, a, s);
         const r = judgeAnswer({ kind: a.kind === 'choice' ? 'choice' : 'text', text }, {
             settings: s, secret, user: userState,
@@ -4163,7 +4178,12 @@ window.loadRandomFromReserve = loadRandomFromReserve; // 👈 この1行を足�
                     if (usersData[key].isOnline === true) {
                         // オンラインユーザーの全ステータス（スコア・パス・二重取り防止）をリセット
                         await update(ref(db, `game/users/${key}`), { 
-                            score: 0, 
+                            score: 0,
+                            // ★追加：参加者の画面は正解発表まで prevScore（前の曲までの点）を表示するので、これも0に戻す
+                            // （戻さないと、全リセット後も参加者の画面にだけ前の点数が残る）
+                            prevScore: 0,
+                            savedPtsText: "",
+                            history: null,
                             hasCorrectedTitle: false,
                             hasPointedTitle: false, // ここを追加
                             // ★追加：全リセットした際にもエクストラワード正解フラグをリセット
@@ -4323,8 +4343,22 @@ async function renderRanking() {
             }
         }
 
+        // ★追加：採点した瞬間に仮で付けた「1〜3位」の印が、実際の早解きランキング（回答時刻の順）のトップ3と食い違うことがある
+        // （ほぼ同時の回答で採点の順番が前後した時。第三回の第48問で、トップ3外の人に「3位」が残った）。
+        // ボーナスを配る時に、トップ3に入っていない人の仮の順位を「圏外」に直しておく
+        if (isAdmin && !window.is1stPointAwarded) {
+            const top3Ids = new Set(elements.filter(e => e.rankIndex <= 2).map(e => e.userId));
+            const fixUpdates = {};
+            Object.entries(preloadedHistory).forEach(([uid, entry]) => {
+                if (entry && (entry.rank === 1 || entry.rank === 2 || entry.rank === 3) && !top3Ids.has(uid)) {
+                    fixUpdates[`game/history/${quizInfo.round}/${uid}/rank`] = "圏外";
+                }
+            });
+            if (Object.keys(fixUpdates).length > 0) update(ref(db), fixUpdates).catch(e => console.error('早解き順位の直しに失敗:', e));
+        }
+
         // 10位（配列の最後）から1位（配列の先頭）に向かって逆順に表示させる
-        for (let i = elements.length - 1; i >= 0; i--) { 
+        for (let i = elements.length - 1; i >= 0; i--) {
             const target = elements[i]; 
             
             // ★修正：順位が上になるほど相応に表示時間をタメる（1位: 2000ms / 2位: 1200ms / 3位: 800ms / その他: 400ms）
@@ -5152,8 +5186,23 @@ async function renderRanking() {
         }
     }
 
+    // ★追加：再生ボタンの連打ガード。カウントダウン→再生→停止、が全員の画面で終わるまでは次の再生を受け付けない
+    const PLAY_BUTTON_IDS = ['btn-play-1', 'btn-play-1-5', 'btn-play-2', 'btn-play-2-5', 'btn-play-3', 'btn-play-5', 'btn-play-10'];
+    let playBusyUntil = 0;
+    const setPlayButtonsBusy = (busy) => {
+        PLAY_BUTTON_IDS.forEach(id => {
+            const b = document.getElementById(id);
+            if (b) { b.disabled = busy; b.style.opacity = busy ? "0.4" : ""; }
+        });
+    };
     const triggerPlayWithCountdown = async (sec) => {
+        if (Date.now() < playBusyUntil) return;
         const startNum = isFirstPlayOfRound ? 3 : 1;
+        // カウントダウン＋再生秒数＋後片付け（1.5秒）の間は押せなくする
+        const busyMs = startNum * 1000 + sec * 1000 + 1500;
+        playBusyUntil = Date.now() + busyMs;
+        setPlayButtonsBusy(true);
+        setTimeout(() => { if (Date.now() >= playBusyUntil) setPlayButtonsBusy(false); }, busyMs + 50);
         const sigType = quizInfo.isQuizMode ? 'quiz_countdown' : 'countdown';
         for(let i = startNum; i >= 1; i--) {
             await set(ref(db, 'game/signal'), { type: sigType, value: i, duration: sec, time: Date.now() });
