@@ -2737,8 +2737,8 @@ window.onYouTubeIframeAPIReady = () => {
     }
 
     // 回答が「どの再生を見て」答えたものかを決め、イントロの秒数・クイズの残り秒数を出す
-    function resolvePlayForAnswer(round, a, s) {
-        const plays = Object.values(judgeState.playLog[round] || {})
+    function resolvePlayForAnswer(round, a, s, playLog = judgeState.playLog) {
+        const plays = Object.values(playLog[round] || {})
             .filter(p => p && typeof p.serverTime === 'number')
             .sort((x, y) => x.serverTime - y.serverTime);
         const t = Number(a.time) || 0;
@@ -2760,7 +2760,7 @@ window.onYouTubeIframeAPIReady = () => {
         if (!chosen && latestIdx >= 0) chosen = plays[latestIdx];
         if (!chosen) return notStarted;
 
-        const out = { started: true, sec: chosen.sec, quizTimeUp: true, quizSeconds: 0 };
+        const out = { started: true, sec: chosen.sec, serverTime: chosen.serverTime, quizTimeUp: true, quizSeconds: 0 };
         if (!s.isQuizMode || a.quizTimeUp) return out;
         // クイズ系：参加者の画面の残り秒数を、サーバー時刻から見て「+1秒の遅れ」までの範囲で採用する
         const claimed = Number(a.quizSeconds) || 0;
@@ -2770,6 +2770,44 @@ window.onYouTubeIframeAPIReady = () => {
         out.quizTimeUp = false;
         out.quizSeconds = Math.min(claimed, 15 - Math.floor(elapsed / 1000));
         return out;
+    }
+
+    // ★追加：大会ログ用に「再生が始まってから正解が届くまでの時間」を、残っている回答と再生の記録から計算する
+    // （採点には使わない。ログを出す時に読むだけ）
+    // 戻り値: { 問題番号: { 参加者ID: { ms, sec } } }  sec は、その時に流していた再生ボタンの秒数
+    function computeAnswerTimes(rawAnswers, answerInfos, playLog, roundState) {
+        const states = {}, times = {};
+        Object.values(rawAnswers || {})
+            .filter(a => a && a.userId && typeof a.time === 'number' && !a.watchOnly)
+            .sort((x, y) => x.time - y.time)
+            .forEach(a => {
+                const round = a.round || 0;
+                const info = (answerInfos || {})[round];
+                if (!info || !info.title) return;
+                const s = info.settings || { round };
+                const rs = (roundState || {})[round] || {};
+                if (typeof rs.revealedAt === 'number' && a.time >= rs.revealedAt) return;
+                const play = resolvePlayForAnswer(round, a, s, playLog || {});
+                if (!play.started) return; // 再生前の回答や、前の大会・やり直し前の回答は数えない
+                const key = `${round}/${a.userId}`;
+                const st = states[key] || (states[key] = { user: {}, choiceAnswered: false });
+                let text = String(a.text || "").trim();
+                if (a.kind === 'choice') {
+                    if (st.choiceAnswered) return; // 選択肢は最初の1回だけが有効
+                    st.choiceAnswered = true;
+                    if ((s.choices || [])[a.choiceIdx] !== undefined) text = s.choices[a.choiceIdx];
+                }
+                if (!text) return;
+                const r = judgeAnswer({ kind: a.kind === 'choice' ? 'choice' : 'text', text }, {
+                    settings: s, secret: { title: info.title, artist: info.artist || "", extraWord: info.extraWord || "" },
+                    user: st.user, roundHistory: {}, userId: a.userId, isAdminUser: false, revealed: false,
+                    started: true, sec: play.sec, quizTimeUp: play.quizTimeUp, quizSeconds: play.quizSeconds
+                });
+                st.user = r.user;
+                // 点が入った回答だけ記録する。アーティスト→曲名の順に当てた時は、曲名の時間で上書きされる
+                if (r.historyEntry) (times[round] || (times[round] = {}))[a.userId] = { ms: Math.max(0, a.time - play.serverTime), sec: play.sec };
+            });
+        return times;
     }
 
     async function judgeOneAnswer(id, a) {
@@ -4225,6 +4263,18 @@ window.loadRandomFromReserve = loadRandomFromReserve; // 👈 この1行を足�
             }
             const sortedRoundNums = Object.keys(historyByRound).map(Number).sort((a, b) => a - b);
 
+            // ★追加：何秒で答えたかを計算する（ここで失敗しても、今までのログは必ず出す）
+            let answerTimes = {}, answerInfos = {};
+            try {
+                const [rawSnap, infoSnap, playSnap, stateSnap] = await Promise.all(
+                    ['game/answers', 'admin/answers', 'admin/playLog', 'admin/roundState'].map(p => get(ref(db, p)))
+                );
+                answerInfos = infoSnap.val() || {};
+                answerTimes = computeAnswerTimes(rawSnap.val(), answerInfos, playSnap.val(), stateSnap.val());
+            } catch (e) {
+                console.error('回答時間の計算に失敗:', e);
+            }
+
             const usersData = usersSnap.val();
             // 参加日時順に並べる（既存の参加者リストと同じ並び方に寄せる）
             const userList = Object.values(usersData).filter(u => u && u.name && !u.isAdmin);
@@ -4256,7 +4306,11 @@ window.loadRandomFromReserve = loadRandomFromReserve; // 👈 この1行を足�
                     const doubleTag = entry.isDouble ? "🎰チャンスタイム " : "";
                     // ★追加：クイズ・モザイク等の特殊モードだったかを表示
                     const modeTag = getModeDisplayTag(entry.mode);
-                    roundLines += ` ・第${rNum}問: ${modeTag}${doubleTag}${pts} 獲得 [早解き: ${rankText}]\n`;
+                    // ★追加：再生が始まってから正解が届くまでの時間（点が入った問題だけ）
+                    const t = (answerTimes[rNum] || {})[u.id];
+                    const sameQuestion = !entry.qid || entry.qid === (answerInfos[rNum] || {}).qid;
+                    const timeTag = (t && sameQuestion && Number(entry.ptsRaw) > 0) ? ` (回答 ${(t.ms / 1000).toFixed(1)}秒 / ${t.sec}秒再生)` : "";
+                    roundLines += ` ・第${rNum}問: ${modeTag}${doubleTag}${pts} 獲得 [早解き: ${rankText}]${timeTag}\n`;
                 });
 
                 output += `【${u.name}】（最終スコア: ${u.score || 0}pt）\n`;
