@@ -1813,7 +1813,8 @@ window.onYouTubeIframeAPIReady = () => {
                 try {
                     if (player.getCurrentTime) {
                         const currentPlayerTime = player.getCurrentTime();
-                        if (Math.abs(currentPlayerTime - targetPlayTime) < 0.5) needsSeekOnPlay = false;
+                        // ★修正：基準が0.5秒だと、1sなどで0.5秒未満しか流れなかった人が次に押した時、頭に戻らず続きから流れてしまう（音が多く聞こえる）
+                        if (Math.abs(currentPlayerTime - targetPlayTime) < 0.1) needsSeekOnPlay = false;
                     }
                 } catch (e) {}
                 // ★修正：先に頭へ戻してから音を出して再生する。以前は「音を出す→再生→頭へ戻す」の順だったため、
