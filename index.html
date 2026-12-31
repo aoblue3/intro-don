@@ -42,6 +42,8 @@
         .admin-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
         .admin-btn { background: var(--admin-color); color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 12px; }
         #reserve-area { flex: 1; height: 50px; background: #222; color: #0f0; border: 1px solid #444; border-radius: 4px; font-family: monospace; font-size: 11px; padding: 5px; }
+        /* ★追加：答えのプレビューは専用の1行に固定する（答えの長さで入力欄やボタンが動かないように。全文はマウスを乗せると出る） */
+        #admin-answer-preview { display: block; height: 20px; line-height: 20px; color: #0f0; font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
         #admin-seekbar { flex: 1; min-width: 150px; cursor: pointer; }
 
         /* 問題追加モーダル */
@@ -544,7 +546,10 @@
 
         #input-area { padding: 15px; background: #1a1a1a; display: flex; gap: 10px; border-top: 1px solid #333; align-items: center; z-index: 70; position: relative; flex-shrink: 0; }
         #answer-input { flex: 1; padding: 12px 20px; border-radius: 25px; border: 2px solid #444; background: #333; color: #fff; outline: none; }
-        #result-notice { position: absolute; top: -30px; left: 20px; font-weight: bold; display: none; z-index: 80; }
+        /* ★修正：下端を回答欄のすぐ上に固定し、答えが長い時は上へ伸ばす（回答欄に重なったり画面の下へはみ出したりしないように） */
+        #result-notice { position: absolute; bottom: calc(100% + 6px); left: 20px; max-width: calc(100% - 40px); box-sizing: border-box; overflow-wrap: anywhere; font-weight: bold; display: none; z-index: 80; }
+        #result-notice.multi-line { background: rgba(0,0,0,0.75); padding: 6px 10px; border-radius: 8px; line-height: 1.35; overflow-y: auto; }
+        @media (min-width: 821px) { #result-notice.multi-line { max-width: calc(100% - 85px); } } /* 右の絵文字ボタンを避ける */
         
         .volume-controls { display: flex; align-items: center; gap: 8px; min-width: 140px; }
         #volume-slider { accent-color: var(--primary-color); width: 80px; cursor: pointer; }
@@ -930,8 +935,8 @@
         <button class="admin-btn" id="btn-random-quiz" onclick="loadRandomFromReserve()" style="background:#6c757d; height:50px; margin-left:5px;">ランダム次の曲へ</button>
         <!-- ★追加：チャンスタイム（次のラウンドのポイント2倍＋豪華演出） -->
         <button class="admin-btn" id="btn-chance-time" onclick="startChanceTime()" style="background:linear-gradient(45deg, #ff0080, #ff8c00, #ffd700, #00e5ff, #ff0080); background-size: 400% 400%; animation: chance-btn-gradient 2s ease infinite; color:#fff; font-weight:bold; height:50px; margin-left:5px; text-shadow: 0 0 4px #000;">🎰 チャンスタイム</button>
-        <span id="admin-answer-preview" style="color:#0f0; font-size:12px; margin-left:10px;"></span>
     </div>
+    <span id="admin-answer-preview"></span>
 </div>
 
 <!-- 問題追加モーダル -->
@@ -2956,6 +2961,7 @@ window.onYouTubeIframeAPIReady = () => {
             }
             el.innerHTML = previewHtml;
         }
+        el.title = el.textContent;
     }
 
     // --- 2. キーボード入力用の送信処理 ---
@@ -3017,9 +3023,27 @@ window.onYouTubeIframeAPIReady = () => {
             round: quizInfo.round 
         });
     };
-    const showNotice = (t, c) => { const n = document.getElementById('result-notice'); n.innerText = t; n.style.color = c; n.style.display = "block"; };
+    const showNotice = (t, c) => { const n = document.getElementById('result-notice'); n.innerText = t; n.style.color = c; n.style.display = "block"; fitResultNotice(); };
     // ★追加：曲名・アーティスト名・エクストラワードをそれぞれ色分けして表示する（HTML対応版）
-    const showNoticeColored = (html) => { const n = document.getElementById('result-notice'); n.innerHTML = html; n.style.color = ""; n.style.display = "block"; };
+    const showNoticeColored = (html) => { const n = document.getElementById('result-notice'); n.innerHTML = html; n.style.color = ""; n.style.display = "block"; fitResultNotice(); };
+    // ★追加：答えの候補が多くて1行に入らない時は、文字を少しずつ小さくして（最小11px）全部見えるように収める
+    function fitResultNotice() {
+        const n = document.getElementById('result-notice');
+        if (!n || n.style.display === "none") return;
+        n.classList.remove('multi-line');
+        n.style.fontSize = "";
+        n.style.maxHeight = "";
+        const oneLine = parseFloat(getComputedStyle(n).fontSize) * 2;
+        if (n.offsetHeight <= oneLine) return; // 1行に入る時は今までどおりの見た目
+        n.classList.add('multi-line');
+        const area = document.getElementById('video-section').clientHeight - document.getElementById('input-area').offsetHeight;
+        for (let size = 16; size >= 11; size--) {
+            n.style.fontSize = size + "px";
+            if (n.offsetHeight <= area * 0.2) break;
+        }
+        n.style.maxHeight = Math.max(60, area - 20) + "px"; // それでも入らない時は、枠の中でスクロールできる
+    }
+    window.addEventListener('resize', fitResultNotice);
     const buildColoredAnswerHtml = (answer) => {
         // ★修正：答えは正解発表の合図に載ってきたもの（answer）を使う
         const a = answer || {};
@@ -5252,8 +5276,8 @@ async function renderRanking() {
     const triggerPlayWithCountdown = async (sec) => {
         if (Date.now() < playBusyUntil) return;
         const startNum = isFirstPlayOfRound ? 3 : 1;
-        // カウントダウン＋再生秒数＋後片付け（1.5秒）の間は押せなくする
-        const busyMs = startNum * 1000 + sec * 1000 + 1500;
+        // カウントダウン＋再生秒数＋後片付け（2.5秒）の間は押せなくする
+        const busyMs = startNum * 1000 + sec * 1000 + 2500;
         playBusyUntil = Date.now() + busyMs;
         setPlayButtonsBusy(true);
         setTimeout(() => { if (Date.now() >= playBusyUntil) setPlayButtonsBusy(false); }, busyMs + 50);
