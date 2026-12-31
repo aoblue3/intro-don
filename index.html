@@ -44,6 +44,15 @@
         #reserve-area { flex: 1; height: 50px; background: #222; color: #0f0; border: 1px solid #444; border-radius: 4px; font-family: monospace; font-size: 11px; padding: 5px; }
         /* ★追加：答えのプレビューは専用の1行に固定する（答えの長さで入力欄やボタンが動かないように。全文はマウスを乗せると出る） */
         #admin-answer-preview { display: block; height: 20px; line-height: 20px; color: #0f0; font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+        /* ★追加：主催者画面（PC）は操作パネルと回答欄のすき間を詰めて、動画の場所を高くする */
+        @media (min-width: 821px) {
+            #admin-panel { padding: 6px 12px 4px; }
+            #admin-panel .admin-row { margin-bottom: 4px; row-gap: 5px; }
+            #admin-panel #reserve-area { height: 40px; box-sizing: border-box; padding: 3px 5px; }
+            #admin-panel #btn-next-quiz, #admin-panel #btn-random-quiz, #admin-panel #btn-chance-time { height: 40px !important; }
+            #admin-panel #admin-answer-preview { height: 18px; line-height: 18px; }
+            body.is-admin-mode #input-area { padding: 6px 15px; }
+        }
         #admin-seekbar { flex: 1; min-width: 150px; cursor: pointer; }
 
         /* 問題追加モーダル */
@@ -1192,6 +1201,46 @@
 <!-- ★変更：チャンスタイム演出の入れ物（中身は演出のたびに作って、終わったら消す） -->
 <div id="chance-fx"></div>
 
+<!-- ★追加：入場画面を開いた時に新しい版が公開されていないか確かめ、ブラウザが覚えている古い版なら自動で読み込み直す（参加後は絶対に読み込み直さない） -->
+<script>
+(() => {
+    const NAME_KEY = 'introdon_reload_name', DONE_KEY = 'introdon_reloaded_for';
+    const nameInput = document.getElementById('user-name'), passInput = document.getElementById('admin-pass-input');
+    let entering = false, checking = false;
+    // 読み込み直す前に入力していた名前を戻す
+    try {
+        const typed = sessionStorage.getItem(NAME_KEY);
+        if (typed) nameInput.value = typed;
+        sessionStorage.removeItem(NAME_KEY);
+    } catch (e) {}
+    // 参加・ログインを押した後は何もしない
+    const markEntering = () => { entering = true; };
+    ['btn-join-player', 'btn-admin-login-submit'].forEach(id => document.getElementById(id)?.addEventListener('click', markEntering, true));
+    [nameInput, passInput].forEach(el => el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) markEntering(); }, true));
+    const canReload = () => !entering && !passInput.value && document.getElementById('setup-screen').style.display !== 'none';
+    const checkNewVersion = async () => {
+        if (checking || !canReload()) return;
+        checking = true;
+        try {
+            const url = location.pathname + location.search;
+            const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+            const latest = res.headers.get('last-modified');
+            // 1秒以上新しい版がある時だけ。同じ版では1回しか読み込み直さない（くり返し防止）
+            if (!res.ok || !latest || new Date(latest) - new Date(document.lastModified) < 1000) return;
+            if (sessionStorage.getItem(DONE_KEY) === latest) return;
+            const fresh = await fetch(url, { cache: 'reload' }); // ブラウザが覚えている中身を新しい版に入れ替える
+            await fresh.text();
+            if (!fresh.ok || !canReload()) return;
+            sessionStorage.setItem(DONE_KEY, latest);
+            sessionStorage.setItem(NAME_KEY, nameInput.value);
+            location.reload();
+        } catch (e) { /* 確かめられない時は今の版のまま使う */ } finally { checking = false; }
+    };
+    checkNewVersion();
+    // 開きっぱなしのタブに戻ってきた時も確かめる
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) checkNewVersion(); });
+})();
+</script>
 <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
     import { getDatabase, ref, set, onValue, onChildAdded, push, remove, update, increment, query, limitToLast, onDisconnect, get, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
@@ -5277,8 +5326,8 @@ async function renderRanking() {
     const triggerPlayWithCountdown = async (sec) => {
         if (Date.now() < playBusyUntil) return;
         const startNum = isFirstPlayOfRound ? 3 : 1;
-        // カウントダウン＋再生秒数＋後片付け（2.5秒）の間は押せなくする
-        const busyMs = startNum * 1000 + sec * 1000 + 2500;
+        // カウントダウン＋再生秒数＋後片付け（2秒）の間は押せなくする
+        const busyMs = startNum * 1000 + sec * 1000 + 2000;
         playBusyUntil = Date.now() + busyMs;
         setPlayButtonsBusy(true);
         setTimeout(() => { if (Date.now() >= playBusyUntil) setPlayButtonsBusy(false); }, busyMs + 50);
