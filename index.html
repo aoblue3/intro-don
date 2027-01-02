@@ -4442,7 +4442,7 @@ async function renderRanking() {
             
             div.className = `rank-item ${rankClass}`;
             const sec = (item.time - startTime) / 1000; 
-            div.innerHTML = `<span>${rankBadge}${idx + 1}位: ${item.user}</span><span>${sec.toFixed(2)}秒で正解</span>`;
+            div.innerHTML = `<span>${rankBadge}${idx + 1}位: ${item.user}</span><span>${sec.toFixed(2)}秒</span>`;
             rankList.appendChild(div); 
             
             // 後段のループ処理用に順位情報(rankIndex)を持たせる
