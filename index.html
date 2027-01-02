@@ -4442,7 +4442,7 @@ async function renderRanking() {
             
             div.className = `rank-item ${rankClass}`;
             const sec = (item.time - startTime) / 1000; 
-            div.innerHTML = `<span>${rankBadge}${idx + 1}位: ${item.user}</span><span>${sec.toFixed(2)}s</span>`;
+            div.innerHTML = `<span>${rankBadge}${idx + 1}位: ${item.user}</span><span>${sec.toFixed(2)}秒で正解</span>`;
             rankList.appendChild(div); 
             
             // 後段のループ処理用に順位情報(rankIndex)を持たせる
@@ -5337,7 +5337,8 @@ async function renderRanking() {
             await new Promise(r => setTimeout(r, 1000));
         }
         const playTime = Date.now();
-        if (quizInfo.isQuizMode || (isFirstPlayOfRound && (sec === 1 || sec === 1.5))) await set(ref(db, 'game/signal_time'), playTime);
+        // ★修正：早解きランキングの「始まった時刻」は、回答の時刻と同じサーバーの時計で記録する（主催者のパソコンの時計がずれていると、その分だけ秒数が狂っていた）
+        if (quizInfo.isQuizMode || (isFirstPlayOfRound && (sec === 1 || sec === 1.5))) await set(ref(db, 'game/signal_time'), serverTimestamp());
         // ★追加：主催者側採点用に、再生の記録（参加者に送る開始時刻・秒数・サーバー時刻）を残す
         await push(ref(db, `admin/playLog/${quizInfo.round || 0}`), { startTime: playTime, sec, serverTime: serverTimestamp() });
         await update(ref(db, 'game/settings'), { currentSeconds: sec, startTime: playTime });
