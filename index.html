@@ -1683,7 +1683,7 @@ window.onYouTubeIframeAPIReady = () => {
                 // ★修正：演出が終わってから「いつもどおり」（クイズ開始の4秒後）に出るよう、演出の残り時間＋4秒を待つ
                 const choiceRevealDelay = Math.max(5500, chanceTimeEffectActiveUntil - Date.now() + 4000);
                 setTimeout(() => {
-                    if (quizInfo.isChoiceMode && choiceArea) {
+                    if (quizInfo.isChoiceMode && choiceArea && document.getElementById('final-results').style.display !== 'block') {
                         choiceArea.style.display = 'grid'; // ★修正：flexのままだとグリッドレイアウトが上書きされてしまうため修正
                         // ★追加：動画再生が始まったら、問題文を左端に縦書きで表示して選択肢と重ならないようにする
                         const qDisplay = document.getElementById('quiz-question-display');
@@ -1994,6 +1994,7 @@ window.onYouTubeIframeAPIReady = () => {
             } else if(sig.type === 'show_final_results') {
                 const panel = document.getElementById('final-results');
                 const pausedByWatch = window.finalResultsPausedByWatch;
+                hideQuizPartsForFinalResults(!!sig.value); // ★追加：問題文と選択肢が結果発表の後ろに残らないようにする
                 if (sig.value && pausedByWatch && panel) {
                     // ★追加：見るだけ動画で隠していた結果発表を、発表し直さずにそのままの状態で戻す（BGMも流し直す）
                     window.finalResultsPausedByWatch = null;
@@ -4878,15 +4879,23 @@ async function renderRanking() {
 
         // ★削除：パーフェクト賞は廃止（実質「得点した問題数が最多の人」になり、順位のネタバレになるため）
 
-        // 皆勤賞：全ラウンドに参加した人（複数いる場合は得点が高い方）
+        // 皆勤賞：全ラウンドに参加した人（★修正：複数いる場合は得点に関係なくランダムに1人）
+        // 称号は各自の画面で計算するので、全員の画面で同じ人になるよう、この大会の記録から決まる乱数で選ぶ
         if (roundNums.length > 0) {
             const kaikinCandidates = Object.entries(perUser)
-                .filter(([, d]) => d.rounds.length === roundNums.length)
-                .sort((a, b) => b[1].totalPts - a[1].totalPts);
+                .filter(([uid, d]) => d.rounds.length === roundNums.length && nameOf(uid))
+                .map(([uid]) => uid);
             if (kaikinCandidates.length > 0) {
-                const [uid] = kaikinCandidates[0];
-                const name = nameOf(uid);
-                if (name) titles.push({ emoji: '🌙', label: '皆勤賞', name, detail: `全${roundNums.length}問すべてで得点` });
+                const seedText = Object.keys(perUser).sort().map(uid => `${uid}:${perUser[uid].roundPtsList.join(',')}`).join('|');
+                const lotOf = (text) => {
+                    let h = 2166136261;
+                    for (let k = 0; k < text.length; k++) h = Math.imul(h ^ text.charCodeAt(k), 16777619);
+                    h = Math.imul(h ^ (h >>> 16), 2246822507);
+                    h = Math.imul(h ^ (h >>> 13), 3266489909);
+                    return (h ^ (h >>> 16)) >>> 0;
+                };
+                const uid = kaikinCandidates.map(id => [id, lotOf(`${seedText}#${id}`)]).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1))[0][0];
+                titles.push({ emoji: '🌙', label: '皆勤賞', name: nameOf(uid), detail: `全${roundNums.length}問に参加` });
             }
         }
 
@@ -4904,16 +4913,7 @@ async function renderRanking() {
             }
         }
 
-        // ★追加：得点効率王：1問あたりの平均獲得ptが一番高い人（3問以上参加が条件）
-        const efficiencyCandidates = Object.entries(perUser)
-            .filter(([, d]) => d.rounds.length >= 3)
-            .map(([uid, d]) => [uid, d.totalPts / d.rounds.length])
-            .sort((a, b) => b[1] - a[1]);
-        if (efficiencyCandidates.length > 0) {
-            const [uid, avg] = efficiencyCandidates[0];
-            const name = nameOf(uid);
-            if (name) titles.push({ emoji: '💰', label: '得点効率王', name, detail: `平均${avg.toFixed(1)}pt/問` });
-        }
+        // ★削除：得点効率王・イントロ職人は廃止（ほぼ総合順位のネタバレになるため）
 
         // ★追加：ジェットコースター賞：一問での最高獲得ptが一番高かった人
         const bestSingle = Object.entries(perUser)
@@ -5092,8 +5092,7 @@ async function renderRanking() {
             'choice_quiz': { emoji: '🎮', label: '選択肢クイズ王' },
             'choice_mosaic': { emoji: '🧩', label: '選択肢モザイク王' },
             'mosaic': { emoji: '🌫️', label: 'モザイク王' },
-            'quiz': { emoji: '📝', label: '通常クイズ王' },
-            'intro': { emoji: '🎵', label: 'イントロ職人' }
+            'quiz': { emoji: '📝', label: '通常クイズ王' }
         };
         Object.entries(modeTitleMap).forEach(([modeKey, info]) => {
             const candidates = Object.entries(perUser)
@@ -5187,6 +5186,21 @@ async function renderRanking() {
                 player.seekTo(0, true);
                 player.playVideo();
             }
+        }
+    }
+
+    // ★追加：最終結果発表の間は、最後の問題の問題文と選択肢を消す
+    // （正解発表の前に間違えて開いた時だけ、閉じたら元に戻して回答を続けられるようにする）
+    let quizPartsHiddenByResults = null;
+    function hideQuizPartsForFinalResults(opening) {
+        const parts = ['quiz-question-display', 'choice-container'].map(id => document.getElementById(id));
+        if (opening) {
+            if (!quizPartsHiddenByResults) quizPartsHiddenByResults = { round: quizInfo.round, shown: parts.map(el => el.style.display) };
+            parts.forEach(el => { el.style.display = "none"; });
+        } else {
+            const before = quizPartsHiddenByResults;
+            quizPartsHiddenByResults = null;
+            if (before && before.round === quizInfo.round && !isRevealedGlobal) parts.forEach((el, i) => { el.style.display = before.shown[i]; });
         }
     }
 
